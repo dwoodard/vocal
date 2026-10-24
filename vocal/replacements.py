@@ -20,12 +20,12 @@ def _render(words: dict, regex: dict, units: dict, examples: bool) -> str:
     lines = [
         "# Vocal replacements",
         "",
-        "Save the file and the next read uses it. No restart needed. Matching is case-sensitive.",
+        "Save the file and the next read uses it. No restart needed.",
         "Only list lines like `- written = spoken` count. Everything else is a note.",
         "",
         "## Words",
         "",
-        "Letters and digits match whole words only, so `SQL` leaves `MySQL` alone.",
+        "Ignores case, so `esc` matches `Esc` and `ESC`. Letters and digits match whole words only, so `SQL` leaves `MySQL` alone.",
         "",
     ]
     if examples:
@@ -35,7 +35,7 @@ def _render(words: dict, regex: dict, units: dict, examples: bool) -> str:
         "",
         "## Regex",
         "",
-        r"Regular expressions in backticks. `\1` inserts the first group. Applied in order, after Words.",
+        r"Regular expressions in backticks. `\1` inserts the first group. Applied in order, after Words. Case-sensitive: start with `(?i)` to ignore case.",
         "",
     ]
     lines += [f"- `{pattern}` = `{spoken}`" for pattern, spoken in regex.items()]
@@ -91,7 +91,7 @@ def _parse(text: str) -> tuple:
             pattern = re.escape(written)
             if written[0].isalnum() and written[-1].isalnum():
                 pattern = rf"\b{pattern}\b"
-            literals.append((re.compile(pattern), spoken.replace("\\", "\\\\")))
+            literals.append((re.compile(pattern, re.I), spoken.replace("\\", "\\\\")))
         elif section == "regex":
             try:
                 regexes.append((re.compile(written), spoken))
