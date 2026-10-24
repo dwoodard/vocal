@@ -9,7 +9,6 @@ from AppKit import (
     NSFont,
     NSImage,
     NSMakeRect,
-    NSPopUpButton,
     NSSlider,
     NSTextField,
     NSTextAlignmentRight,
@@ -66,6 +65,11 @@ def icon(state: str, phase: float = 0.0):
     return image
 
 
+def voice_title(voice_id: str) -> str:
+    _, name, accent, sex = next(v for v in VOICES if v[0] == voice_id)
+    return f"{name}  ({accent} {sex})"
+
+
 def _label(text, x, y, w, align=None, secondary=True):
     field = NSTextField.labelWithString_(text)
     field.setFrame_(NSMakeRect(x, y, w, 16))
@@ -88,9 +92,6 @@ class Controls(NSObject):
         self.speed_label.setStringValue_(f"{speed:g}x")
         self.app.set_speed(speed)
 
-    def voiceChanged_(self, sender):
-        self.app.set_voice(VOICES[sender.indexOfSelectedItem()][0])
-
     def readClicked_(self, sender):
         sender.window() and sender.enclosingMenuItem().menu().cancelTracking()
         self.app.read()
@@ -99,15 +100,15 @@ class Controls(NSObject):
         self.app.engine.stop()
 
 
-def build_view(app, speed: float, voice: str):
+def build_view(app, speed: float):
     controls = Controls.alloc().initWithApp_(app)
-    view = NSView.alloc().initWithFrame_(NSMakeRect(0, 0, WIDTH, 124))
+    view = NSView.alloc().initWithFrame_(NSMakeRect(0, 0, WIDTH, 96))
 
-    view.addSubview_(_label("Speed", 14, 102, 80))
-    controls.speed_label = _label(f"{speed:g}x", WIDTH - 74, 102, 60, NSTextAlignmentRight, secondary=False)
+    view.addSubview_(_label("Speed", 14, 74, 80))
+    controls.speed_label = _label(f"{speed:g}x", WIDTH - 74, 74, 60, NSTextAlignmentRight, secondary=False)
     view.addSubview_(controls.speed_label)
 
-    slider = NSSlider.alloc().initWithFrame_(NSMakeRect(14, 78, WIDTH - 28, 22))
+    slider = NSSlider.alloc().initWithFrame_(NSMakeRect(14, 50, WIDTH - 28, 22))
     slider.setMinValue_(SPEED_MIN)
     slider.setMaxValue_(SPEED_MAX)
     slider.setNumberOfTickMarks_(int((SPEED_MAX - SPEED_MIN) / SPEED_STEP) + 1)
@@ -118,17 +119,8 @@ def build_view(app, speed: float, voice: str):
     slider.setAction_("speedChanged:")
     view.addSubview_(slider)
 
-    view.addSubview_(_label("Voice", 14, 52, 50))
-    popup = NSPopUpButton.alloc().initWithFrame_pullsDown_(NSMakeRect(60, 46, WIDTH - 74, 26), False)
-    for _, name, accent, sex in VOICES:
-        popup.addItemWithTitle_(f"{name}  ({accent} {sex})")
-    popup.selectItemAtIndex_(next((i for i, v in enumerate(VOICES) if v[0] == voice), 0))
-    popup.setTarget_(controls)
-    popup.setAction_("voiceChanged:")
-    view.addSubview_(popup)
-
     for title, x, action in (("Read Selection", 14, "readClicked:"), ("Stop", 144, "stopClicked:")):
-        button = NSButton.alloc().initWithFrame_(NSMakeRect(x, 10, 122, 28))
+        button = NSButton.alloc().initWithFrame_(NSMakeRect(x, 12, 122, 28))
         button.setTitle_(title)
         button.setBezelStyle_(NSBezelStyleRounded)
         button.setTarget_(controls)

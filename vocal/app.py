@@ -15,10 +15,18 @@ class Vocal(rumps.App):
         self._state = None
         self._phase = 0.0
 
-        view, self._controls = ui.build_view(self, self.cfg["speed"], self.cfg["voice"])
+        view, self._controls = ui.build_view(self, self.cfg["speed"])
         panel = rumps.MenuItem("controls")
         panel._menuitem.setView_(view)
-        self.menu = [panel, None, rumps.MenuItem("Quit Vocal", callback=lambda _: rumps.quit_application())]
+        self.voice_menu = rumps.MenuItem(f"Voice: {ui.voice_title(self.cfg['voice'])}")
+        self.voice_items = {}
+        for voice_id, *_ in ui.VOICES:
+            item = rumps.MenuItem(ui.voice_title(voice_id), callback=self._pick_voice)
+            item.voice_id = voice_id
+            item.state = voice_id == self.cfg["voice"]
+            self.voice_items[voice_id] = item
+            self.voice_menu.add(item)
+        self.menu = [panel, self.voice_menu, None, rumps.MenuItem("Quit Vocal", callback=lambda _: rumps.quit_application())]
 
         threading.Thread(target=self.engine.load, daemon=True).start()
         self._timer = rumps.Timer(self._refresh, 0.12)
@@ -50,8 +58,12 @@ class Vocal(rumps.App):
         self.engine.speed = self.cfg["speed"] = speed
         settings.save(self.cfg)
 
-    def set_voice(self, voice: str):
-        self.engine.voice = self.cfg["voice"] = voice
+    def _pick_voice(self, item):
+        for i in self.voice_items.values():
+            i.state = False
+        item.state = True
+        self.engine.voice = self.cfg["voice"] = item.voice_id
+        self.voice_menu.title = f"Voice: {ui.voice_title(item.voice_id)}"
         settings.save(self.cfg)
 
 
