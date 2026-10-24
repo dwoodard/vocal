@@ -1,0 +1,22 @@
+[project]
+name = "vocal"
+version = "0.1.0"
+description = "Menu bar text-to-speech for macOS using Kokoro. A global hotkey reads the current selection in any app."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "kokoro>=0.9",
+    "soundfile",
+    "rumps",
+    "pyobjc-framework-Quartz",
+    "pyobjc-framework-Cocoa",
+]
+
+[project.scripts]
+vocal = "vocal.app:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["vocal"]
