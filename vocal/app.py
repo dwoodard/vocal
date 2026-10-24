@@ -1,6 +1,9 @@
+import subprocess
 import threading
 
 import rumps
+from ApplicationServices import AXIsProcessTrustedWithOptions, kAXTrustedCheckOptionPrompt
+from Quartz import CGRequestListenEventAccess
 
 from . import hotkey, settings, ui
 from .engine import Engine
@@ -31,12 +34,19 @@ class Vocal(rumps.App):
         threading.Thread(target=self.engine.load, daemon=True).start()
         self._timer = rumps.Timer(self._refresh, 0.12)
         self._timer.start()
-        if not hotkey.install(self.read):
-            rumps.alert(
-                "Vocal needs permission",
-                "Allow Vocal's host app (Terminal, or the Python it runs under) in System Settings > "
-                "Privacy & Security > Accessibility and Input Monitoring, then relaunch.",
-            )
+        self.permission_item = rumps.MenuItem("Hotkey needs permission…", callback=self._open_privacy)
+        self.menu.insert_before("Quit Vocal", self.permission_item)
+        self._ticks = 0
+        self._hotkey_ok = hotkey.install(self.read)
+        if not self._hotkey_ok:
+            # Ask macOS to list this app in Privacy settings. Non-blocking: the icon still shows.
+            AXIsProcessTrustedWithOptions({kAXTrustedCheckOptionPrompt: True})
+            CGRequestListenEventAccess()
+        self.permission_item._menuitem.setHidden_(self._hotkey_ok)
+
+    def _open_privacy(self, _):
+        for pane in ("Privacy_Accessibility", "Privacy_ListenEvent"):
+            subprocess.run(["open", f"x-apple.systempreferences:com.apple.preference.security?{pane}"])
 
     def _refresh(self, _):
         if not self.engine.ready.is_set():
@@ -44,6 +54,10 @@ class Vocal(rumps.App):
         else:
             state = "speaking" if self.engine.speaking() else "idle"
         self._phase += 0.6
+        self._ticks += 1
+        if not self._hotkey_ok and self._ticks % 17 == 0 and hotkey.install(self.read):
+            self._hotkey_ok = True
+            self.permission_item._menuitem.setHidden_(True)
         if state != self._state or state == "speaking":
             self._state = state
             self._nsapp.nsstatusitem.button().setImage_(ui.icon(state, self._phase))

@@ -9,6 +9,7 @@ dependencies = [
     "rumps",
     "pyobjc-framework-Quartz",
     "pyobjc-framework-Cocoa",
+    "pyobjc-framework-ApplicationServices",
 ]
 
 [project.scripts]
