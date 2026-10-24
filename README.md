@@ -1,4 +1,8 @@
-# Vocal
+<p align="center">
+  <img src="docs/icon.svg" width="128" alt="Vocal icon">
+</p>
+
+<h1 align="center">Vocal</h1>
 
 Menu bar text-to-speech for macOS. Select text in any app, press **Option-Esc**, and Vocal reads it aloud using the local [Kokoro](https://github.com/hexgrad/kokoro) model (82M parameters). Everything runs on your machine after the first model download.
 
