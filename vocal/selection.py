@@ -4,8 +4,11 @@ from AppKit import NSPasteboard, NSPasteboardTypeString
 from Quartz import (
     CGEventCreateKeyboardEvent,
     CGEventPost,
+    CGEventSourceFlagsState,
     CGEventSetFlags,
+    kCGEventFlagMaskAlternate,
     kCGEventFlagMaskCommand,
+    kCGEventSourceStateHIDSystemState,
     kCGHIDEventTap,
 )
 
@@ -20,11 +23,21 @@ def _post_copy() -> None:
         CGEventPost(kCGHIDEventTap, event)
 
 
+def _wait_option_released(timeout: float = 0.8) -> None:
+    """The hotkey fires while Option is still held. Copy only after it is released."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if not CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState) & kCGEventFlagMaskAlternate:
+            return
+        time.sleep(0.01)
+
+
 def get_selection() -> str:
     """Copy the current selection with Cmd-C, read it, and restore the clipboard text."""
     pb = NSPasteboard.generalPasteboard()
     previous = pb.stringForType_(NSPasteboardTypeString)
     before = pb.changeCount()
+    _wait_option_released()
     _post_copy()
     deadline = time.time() + 0.4
     while pb.changeCount() == before and time.time() < deadline:
