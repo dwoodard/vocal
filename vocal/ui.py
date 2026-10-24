@@ -5,6 +5,7 @@ from AppKit import (
     NSBezelStyleRounded,
     NSBezierPath,
     NSButton,
+    NSButtonTypeSwitch,
     NSColor,
     NSFont,
     NSImage,
@@ -13,6 +14,15 @@ from AppKit import (
     NSTextField,
     NSTextAlignmentRight,
     NSView,
+    NSWindow,
+    NSWindowStyleMaskClosable,
+    NSWindowStyleMaskTitled,
+    NSBackingStoreBuffered,
+    NSIndexSet,
+    NSScrollView,
+    NSTableColumn,
+    NSTableView,
+    NSTextAlignmentCenter,
 )
 from Foundation import NSObject
 
@@ -70,6 +80,15 @@ def voice_title(voice_id: str) -> str:
     return f"{name}  ({accent} {sex})"
 
 
+def voice_name(voice_id: str) -> str:
+    return next(v[1] for v in VOICES if v[0] == voice_id)
+
+
+def voice_label(voice_id: str) -> str:
+    _, name, _, sex = next(v for v in VOICES if v[0] == voice_id)
+    return f"{name}  ({sex})"
+
+
 def _label(text, x, y, w, align=None, secondary=True):
     field = NSTextField.labelWithString_(text)
     field.setFrame_(NSMakeRect(x, y, w, 16))
@@ -92,23 +111,28 @@ class Controls(NSObject):
         self.speed_label.setStringValue_(f"{speed:g}x")
         self.app.set_speed(speed)
 
-    def readClicked_(self, sender):
+    def toggleClicked_(self, sender):
+        if self.app.engine.speaking():
+            self.app.engine.stop()
+            self.set_speaking(False)
+            return
         sender.window() and sender.enclosingMenuItem().menu().cancelTracking()
         self.app.read()
 
-    def stopClicked_(self, sender):
-        self.app.engine.stop()
+    def set_speaking(self, speaking: bool):
+        self.toggle.setTitle_("Stop" if speaking else "Read Selection")
+        self.toggle.setBezelColor_(NSColor.controlAccentColor() if speaking else None)
 
 
 def build_view(app, speed: float):
     controls = Controls.alloc().initWithApp_(app)
-    view = NSView.alloc().initWithFrame_(NSMakeRect(0, 0, WIDTH, 96))
+    view = NSView.alloc().initWithFrame_(NSMakeRect(0, 0, WIDTH, 104))
 
-    view.addSubview_(_label("Speed", 14, 74, 80))
-    controls.speed_label = _label(f"{speed:g}x", WIDTH - 74, 74, 60, NSTextAlignmentRight, secondary=False)
+    view.addSubview_(_label("Speed", 14, 82, 80))
+    controls.speed_label = _label(f"{speed:g}x", WIDTH - 74, 82, 60, NSTextAlignmentRight, secondary=False)
     view.addSubview_(controls.speed_label)
 
-    slider = NSSlider.alloc().initWithFrame_(NSMakeRect(14, 50, WIDTH - 28, 22))
+    slider = NSSlider.alloc().initWithFrame_(NSMakeRect(14, 62, WIDTH - 28, 22))
     slider.setMinValue_(SPEED_MIN)
     slider.setMaxValue_(SPEED_MAX)
     slider.setNumberOfTickMarks_(int((SPEED_MAX - SPEED_MIN) / SPEED_STEP) + 1)
@@ -119,12 +143,130 @@ def build_view(app, speed: float):
     slider.setAction_("speedChanged:")
     view.addSubview_(slider)
 
-    for title, x, action in (("Read Selection", 14, "readClicked:"), ("Stop", 144, "stopClicked:")):
-        button = NSButton.alloc().initWithFrame_(NSMakeRect(x, 12, 122, 28))
-        button.setTitle_(title)
-        button.setBezelStyle_(NSBezelStyleRounded)
-        button.setTarget_(controls)
-        button.setAction_(action)
-        view.addSubview_(button)
+    controls.toggle = NSButton.alloc().initWithFrame_(NSMakeRect(14, 34, WIDTH - 28, 28))
+    controls.toggle.setBezelStyle_(NSBezelStyleRounded)
+    controls.toggle.setTarget_(controls)
+    controls.toggle.setAction_("toggleClicked:")
+    controls.set_speaking(False)
+    view.addSubview_(controls.toggle)
+
+    hint = _label("Option-Esc reads the selection in any app", 14, 12, WIDTH - 28)
+    hint.setFont_(NSFont.systemFontOfSize_(11))
+    hint.setAlignment_(NSTextAlignmentCenter)
+    view.addSubview_(hint)
 
     return view, controls
+
+
+class SettingsControls(NSObject):
+    def initWithApp_(self, app):
+        self = objc.super(SettingsControls, self).init()
+        self.app = app
+        self.labels = {}
+        return self
+
+    def numberOfRowsInTableView_(self, table):
+        return len(VOICES)
+
+    def tableView_objectValueForTableColumn_row_(self, table, column, row):
+        return voice_title(VOICES[row][0])
+
+    def voiceClicked_(self, table):
+        row = table.clickedRow()
+        if row >= 0:
+            self.app.select_voice(VOICES[row][0], preview=True)
+
+    def show_voice(self, voice_id):
+        row = next(i for i, v in enumerate(VOICES) if v[0] == voice_id)
+        self.voice_table.selectRowIndexes_byExtendingSelection_(NSIndexSet.indexSetWithIndex_(row), False)
+        self.voice_table.scrollRowToVisible_(row)
+
+    def editReplacements_(self, sender):
+        self.app.open_replacements()
+
+    def optionToggled_(self, sender):
+        self.app.set_option(CHECKBOXES[sender.tag()][0], bool(sender.state()))
+
+    def pauseChanged_(self, sender):
+        seconds = round(sender.doubleValue() / PAUSE_STEP) * PAUSE_STEP
+        key = PAUSE_KEYS[sender.tag()]
+        self.labels[key].setStringValue_(f"{seconds:.2f}s")
+        self.app.set_option(key, seconds)
+
+
+PAUSE_STEP = 0.05
+# (setting key, title)
+CHECKBOXES = [
+    ("skip_symbols", "Skip symbols, emoji and markdown"),
+    ("short_links", "Read links as the domain only"),
+    ("units", "Say units and ranges in full (kHz, MB, 3–5)"),
+]
+PAUSE_KEYS = ["sentence_pause", "paragraph_pause"]
+# (key, title, max seconds)
+PAUSES = [("sentence_pause", "Pause between sentences", 0.8), ("paragraph_pause", "Pause between paragraphs", 1.5)]
+
+
+def build_settings_window(app, cfg):
+    """Separate window for pacing options, so the menu bar dropdown stays small."""
+    controls = SettingsControls.alloc().initWithApp_(app)
+    width, row = 320, 56
+    voices_h = 176
+    height = 68 + 24 * len(CHECKBOXES) + row * len(PAUSES) + voices_h + 28
+    window = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
+        NSMakeRect(0, 0, width, height),
+        NSWindowStyleMaskTitled | NSWindowStyleMaskClosable,
+        NSBackingStoreBuffered,
+        False,
+    )
+    window.setTitle_("Vocal Settings")
+    window.setReleasedWhenClosed_(False)
+    window.center()
+    view = window.contentView()
+    view.addSubview_(_label("Voice (click to hear)", 16, height - 36, width - 32))
+    scroll = NSScrollView.alloc().initWithFrame_(NSMakeRect(16, height - 36 - voices_h + 4, width - 32, voices_h - 8))
+    scroll.setHasVerticalScroller_(True)
+    scroll.setBorderType_(1)
+    table = NSTableView.alloc().initWithFrame_(scroll.bounds())
+    column = NSTableColumn.alloc().initWithIdentifier_("voice")
+    column.setWidth_(width - 56)
+    table.addTableColumn_(column)
+    table.setHeaderView_(None)
+    table.setRowHeight_(22)
+    table.setDataSource_(controls)
+    table.setTarget_(controls)
+    table.setAction_("voiceClicked:")
+    scroll.setDocumentView_(table)
+    view.addSubview_(scroll)
+    controls.voice_table = table
+    controls.show_voice(cfg["voice"])
+
+    for i, (key, title, maximum) in enumerate(PAUSES):
+        y = height - 20 - voices_h - 28 - row * (i + 1) + 14
+        view.addSubview_(_label(title, 16, y + 28, width - 100))
+        controls.labels[key] = _label(f"{cfg[key]:.2f}s", width - 76, y + 28, 60, NSTextAlignmentRight, secondary=False)
+        view.addSubview_(controls.labels[key])
+        slider = NSSlider.alloc().initWithFrame_(NSMakeRect(16, y, width - 32, 22))
+        slider.setMinValue_(0.0)
+        slider.setMaxValue_(maximum)
+        slider.setDoubleValue_(cfg[key])
+        slider.setTag_(i)
+        slider.setContinuous_(True)
+        slider.setTarget_(controls)
+        slider.setAction_("pauseChanged:")
+        view.addSubview_(slider)
+    for i, (key, title) in enumerate(CHECKBOXES):
+        check = NSButton.alloc().initWithFrame_(NSMakeRect(16, 48 + 24 * (len(CHECKBOXES) - 1 - i), width - 32, 22))
+        check.setButtonType_(NSButtonTypeSwitch)
+        check.setTitle_(title)
+        check.setState_(1 if cfg[key] else 0)
+        check.setTag_(i)
+        check.setTarget_(controls)
+        check.setAction_("optionToggled:")
+        view.addSubview_(check)
+    edit = NSButton.alloc().initWithFrame_(NSMakeRect(16, 12, width - 32, 28))
+    edit.setBezelStyle_(NSBezelStyleRounded)
+    edit.setTitle_("Edit Replacements…")
+    edit.setTarget_(controls)
+    edit.setAction_("editReplacements:")
+    view.addSubview_(edit)
+    return window, controls

@@ -5,7 +5,7 @@ description = "Menu bar text-to-speech for macOS using Kokoro. A global hotkey r
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "kokoro>=0.9",
-    "soundfile",
+    "sounddevice",
     "rumps",
     "pyobjc-framework-Quartz",
     "pyobjc-framework-Cocoa",

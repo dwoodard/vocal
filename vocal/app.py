@@ -2,10 +2,11 @@ import subprocess
 import threading
 
 import rumps
+from AppKit import NSApp
 from ApplicationServices import AXIsProcessTrustedWithOptions, kAXTrustedCheckOptionPrompt
 from Quartz import CGRequestListenEventAccess
 
-from . import hotkey, settings, ui
+from . import hotkey, replacements, settings, ui
 from .engine import Engine
 from .selection import get_selection
 
@@ -14,7 +15,7 @@ class Vocal(rumps.App):
     def __init__(self):
         super().__init__("Vocal", title="", quit_button=None)
         self.cfg = settings.load()
-        self.engine = Engine(self.cfg["voice"], self.cfg["speed"])
+        self.engine = Engine(self.cfg["voice"], self.cfg["speed"], self.cfg["sentence_pause"], self.cfg["paragraph_pause"], self.cfg["skip_symbols"], self.cfg["short_links"], self.cfg["units"])
         self._state = None
         self._phase = 0.0
 
@@ -23,13 +24,22 @@ class Vocal(rumps.App):
         panel._menuitem.setView_(view)
         self.voice_menu = rumps.MenuItem(f"Voice: {ui.voice_title(self.cfg['voice'])}")
         self.voice_items = {}
-        for voice_id, *_ in ui.VOICES:
-            item = rumps.MenuItem(ui.voice_title(voice_id), callback=self._pick_voice)
+        accent = None
+        for voice_id, _, voice_accent, _ in ui.VOICES:
+            if voice_accent != accent:
+                accent = voice_accent
+                if self.voice_menu:
+                    self.voice_menu.add(None)
+                self.voice_menu.add(rumps.MenuItem({"US": "US English", "UK": "UK English"}[accent]))
+            item = rumps.MenuItem(ui.voice_label(voice_id), callback=self._pick_voice)
             item.voice_id = voice_id
             item.state = voice_id == self.cfg["voice"]
             self.voice_items[voice_id] = item
             self.voice_menu.add(item)
-        self.menu = [panel, self.voice_menu, None, rumps.MenuItem("Quit Vocal", callback=lambda _: rumps.quit_application())]
+        self.settings_window, self._settings_controls = ui.build_settings_window(self, self.cfg)
+        settings_item = rumps.MenuItem("Settings…", callback=self._open_settings)
+        replacements_item = rumps.MenuItem("Edit Replacements…", callback=lambda _: self.open_replacements())
+        self.menu = [panel, self.voice_menu, settings_item, replacements_item, None, rumps.MenuItem("Quit Vocal", callback=lambda _: rumps.quit_application())]
 
         threading.Thread(target=self.engine.load, daemon=True).start()
         self._timer = rumps.Timer(self._refresh, 0.12)
@@ -59,6 +69,8 @@ class Vocal(rumps.App):
             self._hotkey_ok = True
             self.permission_item._menuitem.setHidden_(True)
         if state != self._state or state == "speaking":
+            if state != self._state:
+                self._controls.set_speaking(state == "speaking")
             self._state = state
             self._nsapp.nsstatusitem.button().setImage_(ui.icon(state, self._phase))
 
@@ -73,11 +85,31 @@ class Vocal(rumps.App):
         settings.save(self.cfg)
 
     def _pick_voice(self, item):
+        self.select_voice(item.voice_id)
+
+    def select_voice(self, voice_id: str, preview: bool = False):
+        """Menu bar picks are silent. The settings list passes preview=True."""
         for i in self.voice_items.values():
             i.state = False
-        item.state = True
-        self.engine.voice = self.cfg["voice"] = item.voice_id
-        self.voice_menu.title = f"Voice: {ui.voice_title(item.voice_id)}"
+        self.voice_items[voice_id].state = True
+        self.engine.voice = self.cfg["voice"] = voice_id
+        self.voice_menu.title = f"Voice: {ui.voice_title(voice_id)}"
+        settings.save(self.cfg)
+        self._settings_controls.show_voice(voice_id)
+        if preview:
+            self.engine.speak(f"Hi, I'm {ui.voice_name(voice_id)}. This is how I sound.")
+
+    def _open_settings(self, _):
+        NSApp.activateIgnoringOtherApps_(True)
+        self.settings_window.makeKeyAndOrderFront_(None)
+
+    def open_replacements(self):
+        replacements.ensure_file()
+        subprocess.run(["open", "-t", str(replacements.PATH)])
+
+    def set_option(self, key: str, value):
+        setattr(self.engine, key, value)
+        self.cfg[key] = value
         settings.save(self.cfg)
 
 
