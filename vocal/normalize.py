@@ -1,7 +1,8 @@
 import re
+from functools import lru_cache
 
-# Unit symbol -> (singular, plural). Matching is case-sensitive: "Mb" is not "MB".
-UNITS = {
+# Default unit table, copied into replacements.toml. Unit symbol -> (singular, plural). Matching is case-sensitive: "Mb" is not "MB".
+DEFAULT_UNITS = {
     "Hz": ("hertz", "hertz"),
     "kHz": ("kilohertz", "kilohertz"),
     "MHz": ("megahertz", "megahertz"),
@@ -28,23 +29,29 @@ UNITS = {
 }
 
 NUMBER = r"\d+(?:[.,]\d+)*"
-UNIT = "|".join(re.escape(u) for u in sorted(UNITS, key=len, reverse=True))
 DASH = "[–—-]"
-# "8–10 kHz": a dash between two numbers that share a unit.
-RANGE_WITH_UNIT = re.compile(rf"({NUMBER})\s?{DASH}\s?({NUMBER})(?=\s?(?:{UNIT})(?![A-Za-z]))")
 # "pages 3–5": an en or em dash between numbers. A plain hyphen is left alone (dates, phone numbers).
-RANGE = re.compile(rf"(?<=\d)\s?[–—]\s?(?=\d)")
-WITH_UNIT = re.compile(rf"({NUMBER})\s?({UNIT})(?![A-Za-z])")
+RANGE = re.compile(r"(?<=\d)\s?[–—]\s?(?=\d)")
 
 
-def _unit(match: re.Match) -> str:
-    number, unit = match.groups()
-    singular, plural = UNITS[unit]
-    return f"{number} {singular if number == '1' else plural}"
+@lru_cache(maxsize=8)
+def _patterns(symbols: tuple):
+    unit = "|".join(re.escape(u) for u in sorted(symbols, key=len, reverse=True))
+    # "8–10 kHz": a dash between two numbers that share a unit.
+    ranged = re.compile(rf"({NUMBER})\s?{DASH}\s?({NUMBER})(?=\s?(?:{unit})(?![A-Za-z]))")
+    with_unit = re.compile(rf"({NUMBER})\s?({unit})(?![A-Za-z])")
+    return ranged, with_unit
 
 
-def expand_units(text: str) -> str:
+def expand_units(text: str, units: dict = DEFAULT_UNITS) -> str:
     """Spell out units and ranges: "8–10 kHz" -> "8 to 10 kilohertz"."""
-    text = RANGE_WITH_UNIT.sub(r"\1 to \2", text)
+    ranged, with_unit = _patterns(tuple(units))
+
+    def say(match: re.Match) -> str:
+        number, symbol = match.groups()
+        singular, plural = units[symbol]
+        return f"{number} {singular if number == '1' else plural}"
+
+    text = ranged.sub(r"\1 to \2", text)
     text = RANGE.sub(" to ", text)
-    return WITH_UNIT.sub(_unit, text)
+    return with_unit.sub(say, text)

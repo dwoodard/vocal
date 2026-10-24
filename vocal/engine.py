@@ -63,12 +63,13 @@ def _say_domain(match: re.Match) -> str:
     return host.replace(".", " dot ") + trailing
 
 
-def clean(text: str, skip_symbols: bool = True, short_links: bool = True, units: bool = True) -> str:
+def clean(text: str, skip_symbols: bool = True, short_links: bool = True, units: bool = True, use_replacements: bool = True) -> str:
     """Undo hard line wraps so the model reads sentences, not visual lines."""
     text = text.replace("\r\n", "\n").replace("\r", "\n")
-    text = replacements.apply(text)
+    if use_replacements:
+        text = replacements.apply(text)
     if units:
-        text = expand_units(text)
+        text = expand_units(text, replacements.units())
     if short_links:
         text = URL.sub(_say_domain, text)
     if skip_symbols:
@@ -152,8 +153,9 @@ class _Session:
 class Engine:
     """Kokoro speech engine. Keeps the model loaded and streams audio without gaps."""
 
-    def __init__(self, voice: str, speed: float, sentence_pause: float, paragraph_pause: float, skip_symbols: bool, short_links: bool, units: bool):
+    def __init__(self, voice: str, speed: float, sentence_pause: float, paragraph_pause: float, skip_symbols: bool, short_links: bool, units: bool, use_replacements: bool):
         self.voice = voice
+        self.use_replacements = use_replacements
         self.units = units
         self.short_links = short_links
         self.skip_symbols = skip_symbols
@@ -182,7 +184,7 @@ class Engine:
                 self._session.cancel()
 
     def speak(self, text: str) -> None:
-        text = clean(text, self.skip_symbols, self.short_links, self.units)
+        text = clean(text, self.skip_symbols, self.short_links, self.units, self.use_replacements)
         if not self.ready.is_set() or not text:
             return
         with self._lock:

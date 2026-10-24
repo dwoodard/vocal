@@ -15,7 +15,8 @@ class Vocal(rumps.App):
     def __init__(self):
         super().__init__("Vocal", title="", quit_button=None)
         self.cfg = settings.load()
-        self.engine = Engine(self.cfg["voice"], self.cfg["speed"], self.cfg["sentence_pause"], self.cfg["paragraph_pause"], self.cfg["skip_symbols"], self.cfg["short_links"], self.cfg["units"])
+        replacements.ensure_file()
+        self.engine = Engine(self.cfg["voice"], self.cfg["speed"], self.cfg["sentence_pause"], self.cfg["paragraph_pause"], self.cfg["skip_symbols"], self.cfg["short_links"], self.cfg["units"], self.cfg["use_replacements"])
         self._state = None
         self._phase = 0.0
 
@@ -38,7 +39,7 @@ class Vocal(rumps.App):
             self.voice_menu.add(item)
         self.settings_window, self._settings_controls = ui.build_settings_window(self, self.cfg)
         settings_item = rumps.MenuItem("Settings…", callback=self._open_settings)
-        replacements_item = rumps.MenuItem("Edit Replacements…", callback=lambda _: self.open_replacements())
+        replacements_item = rumps.MenuItem("Edit Replacements & Units…", callback=lambda _: self.open_replacements())
         self.menu = [panel, self.voice_menu, settings_item, replacements_item, None, rumps.MenuItem("Quit Vocal", callback=lambda _: rumps.quit_application())]
 
         threading.Thread(target=self.engine.load, daemon=True).start()
@@ -105,7 +106,10 @@ class Vocal(rumps.App):
 
     def open_replacements(self):
         replacements.ensure_file()
-        subprocess.run(["open", "-t", str(replacements.PATH)])
+        path = str(replacements.PATH)
+        # Prefer VS Code. If it is not installed, use the default app for .txt files.
+        if subprocess.run(["open", "-a", "Visual Studio Code", path], capture_output=True).returncode:
+            subprocess.run(["open", path])
 
     def set_option(self, key: str, value):
         setattr(self.engine, key, value)

@@ -200,6 +200,7 @@ CHECKBOXES = [
     ("skip_symbols", "Skip symbols, emoji and markdown"),
     ("short_links", "Read links as the domain only"),
     ("units", "Say units and ranges in full (kHz, MB, 3–5)"),
+    ("use_replacements", "Apply my replacements file"),
 ]
 PAUSE_KEYS = ["sentence_pause", "paragraph_pause"]
 # (key, title, max seconds)
@@ -265,7 +266,7 @@ def build_settings_window(app, cfg):
         view.addSubview_(check)
     edit = NSButton.alloc().initWithFrame_(NSMakeRect(16, 12, width - 32, 28))
     edit.setBezelStyle_(NSBezelStyleRounded)
-    edit.setTitle_("Edit Replacements…")
+    edit.setTitle_("Edit Replacements & Units…")
     edit.setTarget_(controls)
     edit.setAction_("editReplacements:")
     view.addSubview_(edit)
