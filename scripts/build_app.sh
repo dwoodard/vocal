@@ -31,7 +31,7 @@ PLIST
 cat > "$APP/Contents/MacOS/Vocal" <<LAUNCH
 #!/bin/zsh
 cd "$ROOT"
-exec "$PY" -m vocal.app
+"$PY" -m vocal.app >> "\$HOME/Library/Logs/Vocal.log" 2>&1
 LAUNCH
 chmod +x "$APP/Contents/MacOS/Vocal"
 
