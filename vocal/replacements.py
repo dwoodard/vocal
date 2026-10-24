@@ -4,62 +4,104 @@ import tomllib
 from .normalize import DEFAULT_UNITS
 from .settings import PATH as SETTINGS_PATH
 
-PATH = SETTINGS_PATH.with_name("replacements.toml")
-TEMPLATE = r"""# Vocal replacements. Save the file and the next read uses it. No restart needed.
-# Matching is case-sensitive. Use single quotes so backslashes need no escaping.
+PATH = SETTINGS_PATH.with_name("replacements.md")
+OLD_PATH = SETTINGS_PATH.with_name("replacements.toml")
 
-# Plain words: 'written' = 'spoken'. Letters and digits match whole words only.
-[words]
-# 'SQL' = 'sequel'
-# 'Kokoro' = 'ko-ko-ro'
-# 'w/' = 'with'
-# 'nginx' = 'engine x'
+WORD_EXAMPLES = ["SQL = sequel", "Kokoro = ko-ko-ro", "w/ = with", "nginx = engine x"]
+REGEX_DEFAULTS = {r"\bQ(\d+)\b": r"Question \1", r"\bA(\d+)\b": r"Answer \1"}
 
-# Regular expressions. \1 inserts the first group. Applied in order, after [words].
-[regex]
-'\bQ(\d+)\b' = 'Question \1'
-'\bA(\d+)\b' = 'Answer \1'
-
-# Units said in full after a number: '8 kHz' -> '8 kilohertz'. Format: 'symbol' = ['one', 'many']
-# Add your own, for example: 'rpm' = ['revolution per minute', 'revolutions per minute']
-[units]
-""" + "".join(f"'{symbol}' = ['{one}', '{many}']\n" for symbol, (one, many) in DEFAULT_UNITS.items())
+ENTRY = re.compile(r"^\s*[-*+]\s+(.*?)\s+=\s+(.*?)\s*$")
+HEADING = re.compile(r"^#{1,6}\s*(\w+)")
 
 _cache = {"mtime": None, "rules": [], "units": DEFAULT_UNITS}
 
 
+def _render(words: dict, regex: dict, units: dict, examples: bool) -> str:
+    lines = [
+        "# Vocal replacements",
+        "",
+        "Save the file and the next read uses it. No restart needed. Matching is case-sensitive.",
+        "Only list lines like `- written = spoken` count. Everything else is a note.",
+        "",
+        "## Words",
+        "",
+        "Letters and digits match whole words only, so `SQL` leaves `MySQL` alone.",
+        "",
+    ]
+    if examples:
+        lines += [f"<!-- - {example} -->" for example in WORD_EXAMPLES]
+    lines += [f"- {written} = {spoken}" for written, spoken in words.items()]
+    lines += [
+        "",
+        "## Regex",
+        "",
+        r"Regular expressions in backticks. `\1` inserts the first group. Applied in order, after Words.",
+        "",
+    ]
+    lines += [f"- `{pattern}` = `{spoken}`" for pattern, spoken in regex.items()]
+    lines += [
+        "",
+        "## Units",
+        "",
+        "Said in full after a number: `8 kHz` becomes `8 kilohertz`. Format: `- symbol = one | many`.",
+        "A single name gets an s added for many, so use `|` for names like `mile per hour`.",
+        "",
+    ]
+    lines += [f"- {symbol} = {one} | {many}" for symbol, (one, many) in units.items()]
+    return "\n".join(lines) + "\n"
+
+
 def ensure_file() -> None:
-    if not PATH.exists():
-        PATH.parent.mkdir(parents=True, exist_ok=True)
-        PATH.write_text(TEMPLATE)
+    if PATH.exists():
+        return
+    PATH.parent.mkdir(parents=True, exist_ok=True)
+    if OLD_PATH.exists():
+        # Carry over entries from the earlier TOML file. The TOML file is left in place.
+        try:
+            data = tomllib.loads(OLD_PATH.read_text())
+            units = {k: tuple(v) for k, v in data.get("units", {}).items() if isinstance(v, list) and len(v) == 2}
+            PATH.write_text(_render(data.get("words", {}), data.get("regex", {}), units or DEFAULT_UNITS, True))
+            return
+        except (tomllib.TOMLDecodeError, TypeError, ValueError):
+            pass
+    PATH.write_text(_render({}, REGEX_DEFAULTS, DEFAULT_UNITS, True))
 
 
-def _units(table: dict) -> dict:
-    units = {}
-    for symbol, names in table.items():
-        if isinstance(names, str):
-            names = [names, names + "s"]
-        if isinstance(names, list) and len(names) == 2 and all(isinstance(n, str) for n in names):
-            units[symbol] = tuple(names)
-    return units
+def _strip(value: str) -> str:
+    if len(value) >= 2 and value[0] == value[-1] == "`":
+        return value[1:-1]
+    return value
 
 
 def _parse(text: str) -> tuple:
-    data = tomllib.loads(text)
-    literals = []
-    for written, spoken in data.get("words", {}).items():
-        pattern = re.escape(written)
-        if written[0].isalnum() and written[-1].isalnum():
-            pattern = rf"\b{pattern}\b"
-        literals.append((re.compile(pattern), spoken.replace("\\", "\\\\")))
+    literals, regexes, units = [], [], {}
+    section = None
+    for line in text.splitlines():
+        heading = HEADING.match(line)
+        if heading:
+            section = heading.group(1).lower()
+            continue
+        entry = ENTRY.match(line)
+        if not entry or section not in ("words", "regex", "units"):
+            continue
+        written, spoken = _strip(entry.group(1)), _strip(entry.group(2))
+        if not written:
+            continue
+        if section == "words":
+            pattern = re.escape(written)
+            if written[0].isalnum() and written[-1].isalnum():
+                pattern = rf"\b{pattern}\b"
+            literals.append((re.compile(pattern), spoken.replace("\\", "\\\\")))
+        elif section == "regex":
+            try:
+                regexes.append((re.compile(written), spoken))
+            except re.error:
+                pass
+        else:
+            names = [n.strip() for n in spoken.split("|")]
+            units[written] = (names[0], names[1] if len(names) > 1 else names[0] + "s")
     literals.sort(key=lambda rule: -len(rule[0].pattern))
-    regexes = []
-    for pattern, spoken in data.get("regex", {}).items():
-        try:
-            regexes.append((re.compile(pattern), spoken))
-        except re.error:
-            pass
-    return literals + regexes, (_units(data['units']) if 'units' in data else DEFAULT_UNITS)
+    return literals + regexes, units or DEFAULT_UNITS
 
 
 def _load() -> dict:
@@ -69,10 +111,7 @@ def _load() -> dict:
         return {"rules": [], "units": DEFAULT_UNITS}
     if mtime != _cache["mtime"]:
         _cache["mtime"] = mtime
-        try:
-            _cache["rules"], _cache["units"] = _parse(PATH.read_text())
-        except (tomllib.TOMLDecodeError, AttributeError, TypeError):
-            pass  # Keep the last good rules while the file has a typo.
+        _cache["rules"], _cache["units"] = _parse(PATH.read_text())
     return _cache
 
 

@@ -101,6 +101,8 @@ class Vocal(rumps.App):
             self.engine.speak(f"Hi, I'm {ui.voice_name(voice_id)}. This is how I sound.")
 
     def _open_settings(self, _):
+        if ui.login.available():
+            self._settings_controls.refresh_login()
         NSApp.activateIgnoringOtherApps_(True)
         self.settings_window.makeKeyAndOrderFront_(None)
 

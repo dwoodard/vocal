@@ -32,10 +32,20 @@ def _wait_option_released(timeout: float = 0.8) -> None:
         time.sleep(0.01)
 
 
+def _read(pb) -> str | None:
+    """Read clipboard text. Clipboard managers can swap the contents mid-read, which raises."""
+    for _ in range(3):
+        try:
+            return pb.stringForType_(NSPasteboardTypeString)
+        except Exception:
+            time.sleep(0.02)
+    return None
+
+
 def get_selection() -> str:
     """Copy the current selection with Cmd-C, read it, and restore the clipboard text."""
     pb = NSPasteboard.generalPasteboard()
-    previous = pb.stringForType_(NSPasteboardTypeString)
+    previous = _read(pb)
     before = pb.changeCount()
     _wait_option_released()
     _post_copy()
@@ -44,7 +54,7 @@ def get_selection() -> str:
         time.sleep(0.01)
     if pb.changeCount() == before:
         return ""
-    text = pb.stringForType_(NSPasteboardTypeString) or ""
+    text = _read(pb) or ""
     if previous is not None:
         pb.clearContents()
         pb.setString_forType_(previous, NSPasteboardTypeString)

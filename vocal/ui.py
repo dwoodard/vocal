@@ -1,4 +1,5 @@
 import math
+import threading
 
 import objc
 from AppKit import (
@@ -25,6 +26,9 @@ from AppKit import (
     NSTextAlignmentCenter,
 )
 from Foundation import NSObject
+from PyObjCTools import AppHelper
+
+from . import login
 
 WIDTH = 280
 SPEED_MIN, SPEED_MAX, SPEED_STEP = 0.5, 3.0, 0.25
@@ -181,6 +185,23 @@ class SettingsControls(NSObject):
         self.voice_table.selectRowIndexes_byExtendingSelection_(NSIndexSet.indexSetWithIndex_(row), False)
         self.voice_table.scrollRowToVisible_(row)
 
+    def loginToggled_(self, sender):
+        wanted = bool(sender.state())
+        sender.setEnabled_(False)
+
+        def work():
+            ok = login.set_enabled(wanted)
+            AppHelper.callAfter(self.login_done, sender, ok, wanted)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def login_done(self, sender, ok, wanted):
+        sender.setState_(1 if (wanted if ok else not wanted) else 0)
+        sender.setEnabled_(True)
+
+    def refresh_login(self):
+        self.login_check.setState_(1 if login.enabled() else 0)
+
     def editReplacements_(self, sender):
         self.app.open_replacements()
 
@@ -212,7 +233,7 @@ def build_settings_window(app, cfg):
     controls = SettingsControls.alloc().initWithApp_(app)
     width, row = 320, 56
     voices_h = 176
-    height = 68 + 24 * len(CHECKBOXES) + row * len(PAUSES) + voices_h + 28
+    height = 92 + 24 * len(CHECKBOXES) + row * len(PAUSES) + voices_h + 28
     window = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
         NSMakeRect(0, 0, width, height),
         NSWindowStyleMaskTitled | NSWindowStyleMaskClosable,
@@ -264,6 +285,18 @@ def build_settings_window(app, cfg):
         check.setTarget_(controls)
         check.setAction_("optionToggled:")
         view.addSubview_(check)
+    login_check = NSButton.alloc().initWithFrame_(NSMakeRect(16, 48 + 24 * len(CHECKBOXES), width - 32, 22))
+    login_check.setButtonType_(NSButtonTypeSwitch)
+    login_check.setTarget_(controls)
+    login_check.setAction_("loginToggled:")
+    if login.available():
+        login_check.setTitle_("Launch Vocal at login")
+    else:
+        login_check.setTitle_("Launch at login (run scripts/build_app.sh first)")
+        login_check.setEnabled_(False)
+    view.addSubview_(login_check)
+    controls.login_check = login_check
+
     edit = NSButton.alloc().initWithFrame_(NSMakeRect(16, 12, width - 32, 28))
     edit.setBezelStyle_(NSBezelStyleRounded)
     edit.setTitle_("Edit Replacements & Units…")
