@@ -6,6 +6,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "kokoro>=0.9",
     "sounddevice",
+    "audiotsm",
     "rumps",
     "pyobjc-framework-Quartz",
     "pyobjc-framework-Cocoa",

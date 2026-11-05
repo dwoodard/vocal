@@ -6,6 +6,8 @@ import warnings
 
 import numpy as np
 import sounddevice as sd
+from audiotsm import wsola
+from audiotsm.io.array import ArrayReader, ArrayWriter
 
 from . import replacements
 from .normalize import expand_units
@@ -19,6 +21,8 @@ SILENCE = 0.01
 EDGE = int(0.02 * SAMPLE_RATE)
 FADE = int(0.005 * SAMPLE_RATE)
 LEAD_IN = 0.25
+# Speed is read once per block, so a change is heard about this soon.
+BLOCK = int(0.15 * SAMPLE_RATE)
 # Split after sentence end only when a capital follows, so "e.g. this" stays together.
 SPLIT = r'(?<=[.!?])\s+(?=[A-Z"“(])|\n+'
 
@@ -91,6 +95,28 @@ def trim(audio: np.ndarray) -> np.ndarray:
     return audio
 
 
+class Stretcher:
+    """Streaming pitch-preserving speed-up. The speed can change between blocks."""
+
+    def __init__(self, speed: float):
+        self._tsm = wsola(1, speed=speed, frame_length=1024, synthesis_hop=256, tolerance=512)
+
+    def process(self, audio: np.ndarray, speed: float) -> np.ndarray:
+        self._tsm.set_speed(speed)
+        reader, writer = ArrayReader(audio.reshape(1, -1)), ArrayWriter(1)
+        finished = False
+        while not (finished and reader.empty):
+            self._tsm.read_from(reader)
+            _, finished = self._tsm.write_to(writer)
+        return writer.data.reshape(-1).astype(np.float32)
+
+    def flush(self) -> np.ndarray:
+        writer, finished = ArrayWriter(1), False
+        while not finished:
+            _, finished = self._tsm.flush_to(writer)
+        return writer.data.reshape(-1).astype(np.float32)
+
+
 def silence(seconds: float) -> np.ndarray:
     return np.zeros(int(seconds * SAMPLE_RATE), dtype=np.float32)
 
@@ -103,7 +129,8 @@ class _Session:
     which is heard as pops.
     """
 
-    def __init__(self):
+    def __init__(self, get_speed):
+        self.get_speed = get_speed
         self.chunks = queue.Queue()
         self.cancelled = threading.Event()
         self.done = threading.Event()
@@ -138,10 +165,19 @@ class _Session:
             stream.start()
             # Lead-in lets the output device wake up before speech starts.
             stream.write(silence(LEAD_IN))
+            stretcher = Stretcher(self.get_speed())
             while audio is not None and not self.cancelled.is_set():
-                stream.write(audio.reshape(-1, 1))
+                for i in range(0, len(audio), BLOCK):
+                    if self.cancelled.is_set():
+                        break
+                    out = stretcher.process(audio[i : i + BLOCK], self.get_speed())
+                    if out.size:
+                        stream.write(out.reshape(-1, 1))
                 audio = self.chunks.get()
             if not self.cancelled.is_set():
+                tail = stretcher.flush()
+                if tail.size:
+                    stream.write(tail.reshape(-1, 1))
                 stream.stop()
             stream.close()
         except sd.PortAudioError:
@@ -190,17 +226,17 @@ class Engine:
         with self._lock:
             if self._session is not None:
                 self._session.cancel()
-            session = self._session = _Session()
+            session = self._session = _Session(lambda: self.speed)
         threading.Thread(
-            target=self._run, args=(text, session, self.voice, self.speed), daemon=True
+            target=self._run, args=(text, session, self.voice), daemon=True
         ).start()
 
-    def _run(self, text: str, session: _Session, voice: str, speed: float) -> None:
+    def _run(self, text: str, session: _Session, voice: str) -> None:
         try:
             first = True
             for paragraph in text.split("\n"):
                 new_paragraph = True
-                for _, _, audio in self._pipe(paragraph, voice=voice, speed=speed, split_pattern=SPLIT):
+                for _, _, audio in self._pipe(paragraph, voice=voice, split_pattern=SPLIT):
                     if session.cancelled.is_set():
                         return
                     audio = trim(np.asarray(audio, dtype=np.float32))
@@ -208,7 +244,7 @@ class Engine:
                         continue
                     if not first:
                         pause = self.paragraph_pause if new_paragraph else self.sentence_pause
-                        audio = np.concatenate([silence(pause / speed**0.5), audio])
+                        audio = np.concatenate([silence(pause), audio])
                     first = new_paragraph = False
                     session.push(audio)
         finally:
